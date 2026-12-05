@@ -403,5 +403,34 @@ class TrailsFromElsewhere(unittest.TestCase):
         self.assertEqual(self.results({'IsLogging': False})['LOG-1'].status, FAIL)
 
 
+
+class NeverAPassWithoutData(unittest.TestCase):
+    """QA defect D-09: what could not be read shows as UNKNOWN, never as a PASS."""
+    def test_database_groups_that_cannot_be_read(self):
+        data = healthy()
+        region = data['regions']['eu-west-1']
+        region['rds'] = [{'id': 'db1', 'encrypted': True, 'backup_retention': 7, 'public': False, 'security_groups': ['sg-1']}]
+        region['security_groups'] = None
+        self.assertEqual(by_id(run_all(data))['NET-3'].status, UNKNOWN)
+        region['rds'][0]['public'] = True
+        self.assertEqual(by_id(run_all(data))['NET-3'].status, FAIL, 'a known exposure is still a FAIL')
+
+    def test_guardduty_s3_protection_when_buckets_cannot_be_read(self):
+        data = healthy()
+        data['buckets'] = None
+        data['regions']['eu-west-1']['guardduty_s3'] = False
+        self.assertEqual(by_id(run_all(data))['LOG-4'].status, UNKNOWN)
+        data['regions']['eu-west-1']['guardduty_s3'] = True
+        self.assertEqual(by_id(run_all(data))['LOG-4'].status, PASS)
+
+    def test_an_active_key_whose_age_cannot_be_read(self):
+        data = healthy()
+        data['credential_report'] = [{'user': 'amine', 'password_enabled': 'false', 'mfa_active': 'false',
+                                      'access_key_1_active': 'true', 'access_key_1_last_rotated': 'not-a-date', 'access_key_2_active': 'false'}]
+        result = by_id(run_all(data))['IAM-5']
+        self.assertEqual(result.status, UNKNOWN)
+        self.assertIn('amine (key 1)', result.resources)
+
+
 if __name__ == '__main__':
     unittest.main()

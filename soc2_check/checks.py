@@ -118,16 +118,20 @@ def key_rotation(check, data, now=None):
     if gone:
         return gone
     now = now or datetime.now(timezone.utc)
-    old = []
+    old, unread = [], []
     for row in data['credential_report']:
         for n in ('1', '2'):
             if row.get(f'access_key_{n}_active') != 'true':
                 continue
             rotated = _parse_time(row.get(f'access_key_{n}_last_rotated'))
-            if rotated and (now - rotated).days > KEY_MAX_AGE_DAYS:
+            if not rotated:
+                unread.append(f"{row['user']} (key {n})")
+            elif (now - rotated).days > KEY_MAX_AGE_DAYS:
                 old.append(f"{row['user']} (key {n}, {(now - rotated).days} days)")
     if old:
         return _result(check, FAIL, f'{len(old)} active access key(s) are older than {KEY_MAX_AGE_DAYS} days.', old)
+    if unread:
+        return _result(check, UNKNOWN, f'Could not read the age of {len(unread)} active access key(s).', unread)
     return _result(check, PASS, f'No active access key is older than {KEY_MAX_AGE_DAYS} days.')
 
 
@@ -196,6 +200,7 @@ def guardduty(check, data):
     if gone:
         return gone
     has_buckets = bool(data.get('buckets'))
+    buckets_unread = data.get('buckets') is None
 
     def wanted(info):
         parts = [('guardduty', 'GuardDuty')]
@@ -209,6 +214,10 @@ def guardduty(check, data):
         return _result(check, FAIL, f'GuardDuty is incomplete in {len(failed)} region(s).', failed)
     if unknown:
         return _result(check, UNKNOWN, 'Could not read: ' + '; '.join(unknown) + '.')
+    if buckets_unread:
+        no_s3 = sorted(name for name, info in _regions(data).items() if info.get('guardduty') and not info.get('guardduty_s3'))
+        if no_s3:
+            return _result(check, UNKNOWN, 'Could not read the bucket list, and S3 Protection is off or unreadable. It is required when the account has buckets.', no_s3)
     return _result(check, PASS, f'GuardDuty is on, with S3 Protection and SNS alerts, in all {len(_regions(data))} region(s) checked.')
 
 
@@ -388,7 +397,9 @@ def rds_public(check, data):
     databases = _collect(data, 'rds')
     if databases is None:
         return _result(check, UNKNOWN, 'Could not read databases in every region.')
-    groups = _collect(data, 'security_groups') or []
+    groups = _collect(data, 'security_groups')
+    groups_unread = groups is None
+    groups = groups or []
     world = {(g['id'], g['region']) for g in groups if any(not r.get('range') for r in g.get('open_rules', []))}
     bad = []
     for db in databases:
@@ -400,6 +411,8 @@ def rds_public(check, data):
             bad.append(f"{where}: security group {', '.join(open_groups)} allows the internet")
     if bad:
         return _result(check, FAIL, f'{len(bad)} database exposure(s).', bad)
+    if groups_unread and any(db.get('security_groups') for db in databases):
+        return _result(check, UNKNOWN, 'Could not read security groups in every region, so the rules on the database groups are not known.')
     return _result(check, PASS, 'No database is public or reachable from the internet.' if databases else 'No databases found.')
 
 
