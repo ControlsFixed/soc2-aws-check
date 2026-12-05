@@ -357,5 +357,51 @@ class Collecting(unittest.TestCase):
         self.assertEqual(list(data['regions']), ['us-east-1'])
 
 
+
+class TrailsFromElsewhere(unittest.TestCase):
+    """QA defect D-01. AWS leaves organization trails (seen from a member
+    account) and trails created in another region out of describe_trails
+    unless includeShadowTrails is true."""
+    ORG = {'Name': 'org-trail', 'TrailARN': 'arn:aws:cloudtrail:us-east-1:999900001111:trail/org-trail', 'HomeRegion': 'us-east-1',
+           'IsMultiRegionTrail': True, 'IsOrganizationTrail': True, 'LogFileValidationEnabled': True}
+
+    def session(self, status):
+        org, asked = self.ORG, []
+
+        class CloudTrail:
+            def describe_trails(self, includeShadowTrails=True):
+                return {'trailList': [org, dict(org)] if includeShadowTrails else []}
+
+            def get_trail_status(self, Name):
+                asked.append(Name)
+                if isinstance(status, Exception):
+                    raise status
+                return status
+
+        class Session:
+            def client(self, service, region_name=None):
+                return CloudTrail()
+        return Session(), asked
+
+    def results(self, status):
+        from soc2_check.collect import _trails
+        session, asked = self.session(status)
+        trails = _trails(session, 'eu-west-1')
+        self.assertEqual(asked, [self.ORG['TrailARN']], 'listed once, and asked by ARN because it lives in another region')
+        data = healthy()
+        data['trails'] = trails
+        return by_id(run_all(data))
+
+    def test_an_organization_trail_passes_both_trail_checks(self):
+        results = self.results({'IsLogging': True})
+        self.assertEqual((results['LOG-1'].status, results['LOG-2'].status), (PASS, PASS))
+
+    def test_a_trail_whose_status_cannot_be_read_is_unknown_not_a_false_fail(self):
+        results = self.results(Denied())
+        self.assertEqual(results['LOG-1'].status, UNKNOWN)
+        self.assertIn('org-trail', results['LOG-1'].detail)
+        self.assertEqual(self.results({'IsLogging': False})['LOG-1'].status, FAIL)
+
+
 if __name__ == '__main__':
     unittest.main()

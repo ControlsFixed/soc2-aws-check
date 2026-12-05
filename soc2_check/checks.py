@@ -140,6 +140,9 @@ def cloudtrail_on(check, data):
     good = [t['Name'] for t in data['trails'] if t.get('IsMultiRegionTrail') and t.get('IsLogging')]
     if good:
         return _result(check, PASS, f'Multi-region trail logging: {", ".join(sorted(good))}.')
+    unread = [t['Name'] for t in data['trails'] if t.get('IsMultiRegionTrail') and t.get('IsLogging') is None]
+    if unread:
+        return _result(check, UNKNOWN, f'Could not read whether the multi-region trail {", ".join(sorted(unread))} is logging.', unread)
     return _result(check, FAIL, 'No multi-region CloudTrail trail is logging.' if data['trails'] else 'CloudTrail has no trails.')
 
 

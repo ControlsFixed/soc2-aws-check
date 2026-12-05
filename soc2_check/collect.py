@@ -47,13 +47,25 @@ def _buckets(s3):
 
 
 def _trails(session, home_region):
+    """Every trail that records this account. includeShadowTrails=True adds
+    what a plain call leaves out: a multi-region trail created in another
+    region, and an organization trail seen from a member account. IsLogging
+    is None when the status of a trail could not be read."""
     cloudtrail = session.client('cloudtrail', region_name=home_region)
-    out = []
-    for trail in cloudtrail.describe_trails(includeShadowTrails=False).get('trailList', []):
+    out, seen = [], set()
+    for trail in cloudtrail.describe_trails(includeShadowTrails=True).get('trailList', []):
+        arn = trail.get('TrailARN') or trail['Name']
+        if arn in seen:
+            continue
+        seen.add(arn)
         client = session.client('cloudtrail', region_name=trail.get('HomeRegion') or home_region)
-        status = client.get_trail_status(Name=trail['TrailARN'])
+        try:
+            logging = bool(client.get_trail_status(Name=arn).get('IsLogging'))
+        except Exception:
+            logging = None
         out.append({'Name': trail['Name'], 'IsMultiRegionTrail': trail.get('IsMultiRegionTrail', False),
-                    'LogFileValidationEnabled': trail.get('LogFileValidationEnabled', False), 'IsLogging': status.get('IsLogging', False)})
+                    'LogFileValidationEnabled': trail.get('LogFileValidationEnabled', False), 'IsLogging': logging,
+                    'IsOrganizationTrail': trail.get('IsOrganizationTrail', False)})
     return out
 
 
